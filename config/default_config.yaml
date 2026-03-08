@@ -1,0 +1,15 @@
+# Default configuration for log analysis system
+
+# Log generation rate (logs per second)
+log_rate: 100
+
+# Log level distribution ratios (must sum to 1.0)
+info_ratio: 0.7
+warn_ratio: 0.2
+error_ratio: 0.1
+
+# Filter levels (null means all levels)
+filter_levels: null
+
+# Output format: "json" or "text"
+output_format: "json"
