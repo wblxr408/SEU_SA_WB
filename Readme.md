@@ -65,9 +65,13 @@ python main.py --architecture pipe_filter --config config/default_config.yaml
 
 #### 方式二：Web 界面（推荐）
 
+**快捷方式（Windows）：** 双击 `start_api.bat` 和 `start_ui.bat`
+
+**手动启动：**
+
 1. 启动 API 服务：
 ```bash
-uvicorn src.api.main:app --reload
+uvicorn src.api.main:app --reload --host 0.0.0.0
 ```
 
 2. 在新终端启动 Streamlit 界面：
@@ -76,6 +80,8 @@ streamlit run src/ui/dashboard.py
 ```
 
 3. 打开浏览器访问：`http://localhost:8501`
+
+> 💡 **注意：** 如遇到"访问被拒绝"，请确保使用 `--host 0.0.0.0` 参数启动 API
 
 ### 3. API 文档
 

@@ -17,7 +17,7 @@ def main():
         layout="wide"
     )
     
-    st.title("📊 实时日志分析系统")
+    st.title("实时日志分析系统")
     st.markdown("---")
     
     # Architecture selection
@@ -28,9 +28,9 @@ def main():
             "选择架构风格",
             ["pipe_filter", "layered", "event_driven"],
             format_func=lambda x: {
-                "pipe_filter": "🔄 管道-过滤器架构 (Pipe-Filter)",
-                "layered": "📚 分层架构 (Layered)",
-                "event_driven": "⚡ 事件驱动架构 (Event-Driven)"
+                "pipe_filter": " 管道-过滤器架构 (Pipe-Filter)",
+                "layered": " 分层架构 (Layered)",
+                "event_driven": " 事件驱动架构 (Event-Driven)"
             }[x]
         )
     
@@ -45,7 +45,7 @@ def main():
     
     # Configuration sidebar
     with st.sidebar:
-        st.header("⚙️ 配置参数")
+        st.header(" 配置参数")
         
         log_rate = st.slider("日志生成速率 (条/秒)", 10, 1000, 100)
         
@@ -67,7 +67,7 @@ def main():
     col1, col2, col3 = st.columns(3)
     
     with col1:
-        if st.button("▶️ 启动分析", use_container_width=True):
+        if st.button(" 启动分析", use_container_width=True):
             config = {
                 "log_rate": log_rate,
                 "info_ratio": info_ratio,
@@ -85,31 +85,31 @@ def main():
                     }
                 )
                 if response.status_code == 200:
-                    st.success(f"✅ 已启动 {architecture} 架构分析")
+                    st.success(f" 已启动 {architecture} 架构分析")
                 else:
-                    st.error(f"❌ 启动失败: {response.text}")
+                    st.error(f" 启动失败: {response.text}")
             except Exception as e:
-                st.error(f"❌ 连接API失败: {e}")
-                st.info("💡 请确保API服务已启动: uvicorn src.api.main:app --reload")
+                st.error(f" 连接API失败: {e}")
+                st.info(" 请确保API服务已启动: uvicorn src.api.main:app --reload")
     
     with col2:
-        if st.button("⏹️ 停止分析", use_container_width=True):
+        if st.button(" 停止分析", use_container_width=True):
             try:
                 response = requests.post(f"{API_BASE_URL}/stop/{architecture}")
                 if response.status_code == 200:
-                    st.success("✅ 已停止分析")
+                    st.success(" 已停止分析")
                 else:
-                    st.error(f"❌ 停止失败: {response.text}")
+                    st.error(f" 停止失败: {response.text}")
             except Exception as e:
-                st.error(f"❌ 连接API失败: {e}")
+                st.error(f" 连接API失败: {e}")
     
     with col3:
-        auto_refresh = st.checkbox("🔄 自动刷新", value=False)
+        auto_refresh = st.checkbox(" 自动刷新", value=False)
     
     st.markdown("---")
     
     # Statistics display
-    st.header("📈 实时统计")
+    st.header(" 实时统计")
     
     # Placeholder for statistics
     stats_placeholder = st.empty()
@@ -125,22 +125,22 @@ def main():
                 col1, col2, col3, col4 = st.columns(4)
                 
                 col1.metric(
-                    label="ℹ️ INFO",
+                    label="ℹ INFO",
                     value=stats["info"],
                     delta=None
                 )
                 col2.metric(
-                    label="⚠️ WARN",
+                    label=" WARN",
                     value=stats["warn"],
                     delta=None
                 )
                 col3.metric(
-                    label="❌ ERROR",
+                    label=" ERROR",
                     value=stats["error"],
                     delta=None
                 )
                 col4.metric(
-                    label="📊 吞吐量",
+                    label=" 吞吐量",
                     value=f"{stats['throughput']:.1f}",
                     delta="条/秒"
                 )
@@ -153,10 +153,10 @@ def main():
                 })
                 st.bar_chart(df.set_index("级别"))
         else:
-            st.info("📭 暂无统计数据，请先启动分析")
+            st.info(" 暂无统计数据，请先启动分析")
     except Exception as e:
-        st.warning(f"⚠️ 无法获取统计数据: {e}")
-        st.info("💡 请确保API服务已启动")
+        st.warning(f"️ 无法获取统计数据: {e}")
+        st.info(" 请确保API服务已启动")
     
     # Auto refresh
     if auto_refresh:
@@ -180,9 +180,9 @@ def main():
                 use_container_width=True
             )
         else:
-            st.info("📭 暂无度量数据")
+            st.info(" 暂无度量数据")
     except Exception as e:
-        st.warning(f"⚠️ 无法获取度量数据: {e}")
+        st.warning(f" 无法获取度量数据: {e}")
 
 
 if __name__ == "__main__":

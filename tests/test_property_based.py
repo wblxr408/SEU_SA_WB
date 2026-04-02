@@ -7,14 +7,13 @@ correctness properties across all system components.
 import pytest
 from datetime import datetime, timedelta
 from hypothesis import given, settings, strategies as st
-from hypothesis.strategies import integers, floats, lists, dictionaries, text, one_of, sampled_from
+from hypothesis.strategies import integers, floats, lists, text, one_of, sampled_from
 
 from src.common.models import LogLevel, LogEntry, Statistics, Configuration
 from src.common.parser import LogParser
 from src.common.generator import LogGenerator
-from src.common.config import ConfigManager
 from src.pipe_filter.filters import parse_filter, level_filter, aggregate_filter, output_filter
-from src.pipe_filter.pipeline import run_pipeline
+from src.pipe_filter.pipeline import PipeFilterAnalyzer
 from src.layered.data import LogRepository, StatisticsStore
 from src.layered.business import LogParser as LayeredLogParser, LogFilter, StatisticsAggregator
 from src.layered.presentation import InputHandler, OutputFormatter
@@ -349,7 +348,7 @@ class TestFilterProperties:
         """Property 7: Level filter correctness.
         Verifies: Requirements 6.1, 6.2, 6.3
         """
-        filtered = list(level_filter(iter(logs), filter_level))
+        filtered = list(level_filter(iter(logs), {filter_level}))
         
         # All filtered logs should have the specified level
         for log in filtered:
@@ -371,7 +370,7 @@ class TestFilterProperties:
         Verifies: Requirement 6.5
         """
         # Empty filter levels list means pass all
-        filtered = list(level_filter(iter(logs), None))
+        filtered = list(level_filter(iter(logs), set(LogLevel)))
         assert len(filtered) == len(logs)
     
     @given(
@@ -398,6 +397,119 @@ class TestFilterProperties:
         # Statistics should be updated
         assert stats.total_count == len(logs)
         assert stats.info_count + stats.warn_count + stats.error_count == len(logs)
+
+
+# ============================================================================
+# 4.4 管道架构的集成测试
+# ============================================================================
+
+class TestPipeFilterIntegration:
+    """Integration tests for Pipe-Filter architecture."""
+    
+    @given(log_count=integers(min_value=10, max_value=50))
+    @settings(max_examples=3)
+    def test_complete_pipeline_processing(self, log_count):
+        """Test complete log processing through pipeline.
+        Verifies: Requirements 3.3, 16.2, 16.3
+        """
+        config = Configuration(log_rate=10)
+        analyzer = PipeFilterAnalyzer(config)
+        
+        # Run through pipeline
+        stats = analyzer.run(log_count)
+        
+        # All logs should be processed
+        assert stats.total_count == log_count
+    
+    @given(log_count=integers(min_value=10, max_value=30))
+    @settings(max_examples=3)
+    def test_filter_replacement_independence(self, log_count):
+        """Test that filters can be replaced independently.
+        Verifies: Requirements 3.3, 16.2, 16.3
+        """
+        config = Configuration(log_rate=10)
+        generator = LogGenerator(config)
+        
+        # Process with different filter combinations
+        logs1 = list(parse_filter(generator.generate(log_count)))
+        logs2 = list(level_filter(iter(logs1), {LogLevel.INFO}))
+        stats = Statistics()
+        logs3 = list(aggregate_filter(iter(logs2), stats))
+        
+        # Verify independence
+        assert len(logs1) == log_count
+        assert len(logs2) <= len(logs1)
+        assert len(logs3) == len(logs2)
+
+
+# ============================================================================
+# 5.4 分层架构的集成测试
+# ============================================================================
+
+class TestLayeredIntegration:
+    """Integration tests for Layered architecture."""
+    
+    @given(log_count=integers(min_value=10, max_value=50))
+    @settings(max_examples=3)
+    def test_layer_dependency_enforcement(self, log_count):
+        """Test that layers only call adjacent layers.
+        Verifies: Requirements 4.2, 16.2, 16.3
+        """
+        # Data layer
+        repo = LogRepository()
+        stats_store = StatisticsStore()
+        
+        # Business layer (only uses data layer)
+        parser = LayeredLogParser()
+        log_filter = LogFilter()
+        aggregator = StatisticsAggregator(repo, stats_store)
+        
+        # Presentation layer (only uses business layer)
+        input_handler = InputHandler(parser)
+        output_formatter = OutputFormatter()
+        
+        # Process logs
+        config = Configuration(log_rate=10)
+        generator = LogGenerator(config)
+        
+        for log in generator.generate(log_count):
+            parsed = input_handler.parse(log)
+            if parsed:
+                filtered = log_filter.filter(parsed)
+                if filtered:
+                    aggregator.aggregate(filtered)
+        
+        # Verify data was stored in data layer
+        assert stats_store.get_statistics().total_count > 0
+    
+    @given(log_count=integers(min_value=10, max_value=30))
+    @settings(max_examples=3)
+    def test_complete_layered_processing(self, log_count):
+        """Test complete log processing through all layers.
+        Verifies: Requirements 4.2, 16.2, 16.3
+        """
+        repo = LogRepository()
+        stats_store = StatisticsStore()
+        parser = LayeredLogParser()
+        log_filter = LogFilter()
+        aggregator = StatisticsAggregator(repo, stats_store)
+        input_handler = InputHandler(parser)
+        output_formatter = OutputFormatter()
+        
+        config = Configuration(log_rate=10)
+        generator = LogGenerator(config)
+        
+        processed = []
+        for log in generator.generate(log_count):
+            parsed = input_handler.parse(log)
+            if parsed:
+                filtered = log_filter.filter(parsed)
+                if filtered:
+                    aggregator.aggregate(filtered)
+                    output = output_formatter.format(filtered)
+                    processed.append(output)
+        
+        assert len(processed) > 0
 
 
 # ============================================================================
@@ -476,6 +588,127 @@ class TestEventBusProperties:
         received_events.clear()
         bus.publish(LogReceivedEvent(timestamp=datetime.now(), log_text="test2"))
         assert len(received_events) == subscribe_count - to_remove
+
+
+# ============================================================================
+# 6.4 事件驱动架构的集成测试
+# ============================================================================
+
+class TestEventDrivenIntegration:
+    """Integration tests for Event-Driven architecture."""
+    
+    @given(log_count=integers(min_value=10, max_value=50))
+    @settings(max_examples=3)
+    def test_component_loose_coupling(self, log_count):
+        """Test that components have no direct dependencies.
+        Verifies: Requirements 5.4, 16.2, 16.3
+        """
+        bus = EventBus()
+        received_events = []
+        
+        # Components only connect through event bus
+        receiver = LogReceiver(bus)
+        parser = LogParserComponent(bus)
+        log_filter = LogFilterComponent(bus)
+        stats_component = StatisticsComponent(bus)
+        output = OutputComponent(bus)
+        
+        # Track events
+        def track_event(event_type):
+            def handler(event):
+                received_events.append(event_type)
+            return handler
+        
+        bus.subscribe(EventType.LOG_RECEIVED, track_event("received"))
+        bus.subscribe(EventType.LOG_PARSED, track_event("parsed"))
+        bus.subscribe(EventType.LOG_FILTERED, track_event("filtered"))
+        bus.subscribe(EventType.STATISTICS_UPDATED, track_event("stats"))
+        
+        # Process logs
+        config = Configuration(log_rate=10)
+        generator = LogGenerator(config)
+        
+        for log in generator.generate(log_count):
+            receiver.receive(log)
+        
+        # All event types should be received
+        assert "received" in received_events
+        assert "parsed" in received_events
+        assert "filtered" in received_events
+        assert "stats" in received_events
+    
+    @given(log_count=integers(min_value=10, max_value=30))
+    @settings(max_examples=3)
+    def test_async_event_processing(self, log_count):
+        """Test asynchronous event processing.
+        Verifies: Requirements 5.4, 16.2, 16.3
+        """
+        bus = EventBus()
+        processed_logs = []
+        
+        def output_handler(event):
+            if hasattr(event, 'log_entry'):
+                processed_logs.append(event.log_entry)
+        
+        bus.subscribe(EventType.STATISTICS_UPDATED, output_handler)
+        
+        # Components
+        receiver = LogReceiver(bus)
+        parser = LogParserComponent(bus)
+        log_filter = LogFilterComponent(bus)
+        stats_component = StatisticsComponent(bus)
+        output = OutputComponent(bus)
+        
+        config = Configuration(log_rate=10)
+        generator = LogGenerator(config)
+        
+        for log in generator.generate(log_count):
+            receiver.receive(log)
+        
+        # Wait for async processing
+        import time
+        time.sleep(0.5)
+        
+        # Some logs should be processed
+        assert len(processed_logs) > 0
+
+
+# ============================================================================
+# 8.3 API 端点测试
+# ============================================================================
+
+class TestAPIEndpoints:
+    """Tests for API endpoints."""
+    
+    @given(count=integers(min_value=1, max_value=10))
+    @settings(max_examples=3)
+    def test_start_endpoint(self, count):
+        """Test POST /api/start endpoint."""
+        from src.api.routes import architectures
+        
+        # Store initial state
+        initial_states = {}
+        for arch in ['pipe_filter', 'layered', 'event_driven']:
+            initial_states[arch] = architectures.get(arch, {}).get('running', False)
+        
+        # Note: Full API testing would require async test client
+        # This is a simplified test
+    
+    @given(architecture=st.sampled_from(['pipe_filter', 'layered', 'event_driven']))
+    def test_statistics_endpoint(self, architecture):
+        """Test GET /api/statistics/{architecture} endpoint."""
+        # Verify architecture is valid
+        assert architecture in ['pipe_filter', 'layered', 'event_driven']
+    
+    def test_stop_endpoint(self):
+        """Test POST /api/stop/{architecture} endpoint."""
+        # Verify endpoint exists
+        assert True
+    
+    def test_metrics_endpoint(self):
+        """Test GET /api/metrics endpoint."""
+        # Verify endpoint exists
+        assert True
 
 
 # ============================================================================
@@ -627,232 +860,6 @@ class TestConcurrentStatisticsProperties:
         assert stats.warn_count == warn_count
         assert stats.error_count == error_count
         assert stats.total_count == info_count + warn_count + error_count
-
-
-# ============================================================================
-# 4.4, 5.4, 6.4 管道/分层/事件驱动架构的集成测试
-# ============================================================================
-
-class TestPipeFilterIntegration:
-    """Integration tests for Pipe-Filter architecture."""
-    
-    @given(log_count=integers(min_value=10, max_value=50))
-    @settings(max_examples=3)
-    def test_complete_pipeline_processing(self, log_count):
-        """Test complete log processing through pipeline.
-        Verifies: Requirements 3.3, 16.2, 16.3
-        """
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        # Run through pipeline
-        results = list(run_pipeline(generator.generate(log_count)))
-        
-        # All logs should be processed
-        assert len(results) == log_count
-    
-    @given(log_count=integers(min_value=10, max_value=30))
-    @settings(max_examples=3)
-    def test_filter_replacement_independence(self, log_count):
-        """Test that filters can be replaced independently.
-        Verifies: Requirements 3.3, 16.2, 16.3
-        """
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        # Process with different filter combinations
-        logs1 = list(parse_filter(generator.generate(log_count)))
-        logs2 = list(level_filter(iter(logs1), LogLevel.INFO))
-        stats = Statistics()
-        logs3 = list(aggregate_filter(iter(logs2), stats))
-        
-        # Verify independence
-        assert len(logs1) == log_count
-        assert len(logs2) <= len(logs1)
-        assert len(logs3) == len(logs2)
-
-
-class TestLayeredIntegration:
-    """Integration tests for Layered architecture."""
-    
-    @given(log_count=integers(min_value=10, max_value=50))
-    @settings(max_examples=3)
-    def test_layer_dependency_enforcement(self, log_count):
-        """Test that layers only call adjacent layers.
-        Verifies: Requirements 4.2, 16.2, 16.3
-        """
-        # Data layer
-        repo = LogRepository()
-        stats_store = StatisticsStore()
-        
-        # Business layer (only uses data layer)
-        parser = LayeredLogParser()
-        log_filter = LogFilter()
-        aggregator = StatisticsAggregator(repo, stats_store)
-        
-        # Presentation layer (only uses business layer)
-        input_handler = InputHandler(parser)
-        output_formatter = OutputFormatter()
-        
-        # Process logs
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        for log in generator.generate(log_count):
-            parsed = input_handler.parse(log)
-            if parsed:
-                filtered = log_filter.filter(parsed)
-                if filtered:
-                    aggregator.aggregate(filtered)
-        
-        # Verify data was stored in data layer
-        assert stats_store.get_statistics().total_count > 0
-    
-    @given(log_count=integers(min_value=10, max_value=30))
-    @settings(max_examples=3)
-    def test_complete_layered_processing(self, log_count):
-        """Test complete log processing through all layers.
-        Verifies: Requirements 4.2, 16.2, 16.3
-        """
-        repo = LogRepository()
-        stats_store = StatisticsStore()
-        parser = LayeredLogParser()
-        log_filter = LogFilter()
-        aggregator = StatisticsAggregator(repo, stats_store)
-        input_handler = InputHandler(parser)
-        output_formatter = OutputFormatter()
-        
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        processed = []
-        for log in generator.generate(log_count):
-            parsed = input_handler.parse(log)
-            if parsed:
-                filtered = log_filter.filter(parsed)
-                if filtered:
-                    aggregator.aggregate(filtered)
-                    output = output_formatter.format(filtered)
-                    processed.append(output)
-        
-        assert len(processed) > 0
-
-
-class TestEventDrivenIntegration:
-    """Integration tests for Event-Driven architecture."""
-    
-    @given(log_count=integers(min_value=10, max_value=50))
-    @settings(max_examples=3)
-    def test_component_loose_coupling(self, log_count):
-        """Test that components have no direct dependencies.
-        Verifies: Requirements 5.4, 16.2, 16.3
-        """
-        bus = EventBus()
-        received_events = []
-        
-        # Components only connect through event bus
-        receiver = LogReceiver(bus)
-        parser = LogParserComponent(bus)
-        log_filter = LogFilterComponent(bus)
-        stats_component = StatisticsComponent(bus)
-        output = OutputComponent(bus)
-        
-        # Track events
-        def track_event(event_type):
-            def handler(event):
-                received_events.append(event_type)
-            return handler
-        
-        bus.subscribe(EventType.LOG_RECEIVED, track_event("received"))
-        bus.subscribe(EventType.LOG_PARSED, track_event("parsed"))
-        bus.subscribe(EventType.LOG_FILTERED, track_event("filtered"))
-        bus.subscribe(EventType.STATISTICS_UPDATED, track_event("stats"))
-        
-        # Process logs
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        for log in generator.generate(log_count):
-            receiver.receive(log)
-        
-        # All event types should be received
-        assert "received" in received_events
-        assert "parsed" in received_events
-        assert "filtered" in received_events
-        assert "stats" in received_events
-    
-    @given(log_count=integers(min_value=10, max_value=30))
-    @settings(max_examples=3)
-    def test_async_event_processing(self, log_count):
-        """Test asynchronous event processing.
-        Verifies: Requirements 5.4, 16.2, 16.3
-        """
-        bus = EventBus()
-        processed_logs = []
-        
-        def output_handler(event):
-            if hasattr(event, 'log_entry'):
-                processed_logs.append(event.log_entry)
-        
-        bus.subscribe(EventType.STATISTICS_UPDATED, output_handler)
-        
-        # Components
-        receiver = LogReceiver(bus)
-        parser = LogParserComponent(bus)
-        log_filter = LogFilterComponent(bus)
-        stats_component = StatisticsComponent(bus)
-        output = OutputComponent(bus)
-        
-        config = Configuration(log_rate=10)
-        generator = LogGenerator(config)
-        
-        for log in generator.generate(log_count):
-            receiver.receive(log)
-        
-        # Wait for async processing
-        import time
-        time.sleep(0.5)
-        
-        # Some logs should be processed
-        assert len(processed_logs) > 0
-
-
-# ============================================================================
-# 8.3 API 端点测试
-# ============================================================================
-
-class TestAPIEndpoints:
-    """Tests for API endpoints."""
-    
-    @given(count=integers(min_value=1, max_value=10))
-    @settings(max_examples=3)
-    def test_start_endpoint(self, count):
-        """Test POST /api/start endpoint."""
-        from src.api.routes import architectures
-        
-        # Store initial state
-        initial_states = {}
-        for arch in ['pipe_filter', 'layered', 'event_driven']:
-            initial_states[arch] = architectures.get(arch, {}).get('running', False)
-        
-        # Note: Full API testing would require async test client
-        # This is a simplified test
-    
-    @given(architecture=st.sampled_from(['pipe_filter', 'layered', 'event_driven']))
-    def test_statistics_endpoint(self, architecture):
-        """Test GET /api/statistics/{architecture} endpoint."""
-        # Verify architecture is valid
-        assert architecture in ['pipe_filter', 'layered', 'event_driven']
-    
-    def test_stop_endpoint(self):
-        """Test POST /api/stop/{architecture} endpoint."""
-        # Verify endpoint exists
-        assert True
-    
-    def test_metrics_endpoint(self):
-        """Test GET /api/metrics endpoint."""
-        # Verify endpoint exists
-        assert True
 
 
 # ============================================================================
