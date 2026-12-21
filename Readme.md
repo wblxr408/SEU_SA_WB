@@ -190,4 +190,4 @@ output_format: "json"
 
 ## 📄 许可
 
-MIT License
+wblxr408 有权授权的原创部分采用 [MITNC-1.0](LICENSE)。
